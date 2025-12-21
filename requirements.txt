@@ -8,3 +8,5 @@ transformers
 torch
 python-mecab-ko
 ipykernel
+wordcloud
+networkx

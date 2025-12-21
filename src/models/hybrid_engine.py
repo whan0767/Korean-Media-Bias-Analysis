@@ -1,5 +1,6 @@
 from .lexicon_analyzer import LexiconAnalyzer
 from .bert_classifier import DeepLearningAnalyzer
+from .ner_extractor import EntityExtractor
 import numpy as np
 
 
@@ -7,6 +8,7 @@ class HybridSentimentEngine:
     def __init__(self, lexicon_path, dl_model_name):
         self.lex_analyzer = LexiconAnalyzer(lexicon_path)
         self.dl_analyzer = DeepLearningAnalyzer(dl_model_name)
+        self.ner_extractor = EntityExtractor()
 
         # 앙상블 가중치 (Alpha): DL 모델에 더 높은 신뢰도 부여
         self.alpha = 0.7
@@ -29,12 +31,58 @@ class HybridSentimentEngine:
         labels = ["negative", "neutral", "positive"]
         final_label = labels[pred_idx]
 
+        # 4. Entity Extraction
+        entities = self.ner_extractor.get_entities(text)
+
         return {
             "text": text,
             "final_label": final_label,
+            "hybrid_score": float(np.dot(final_probs, np.array([-1, 0, 1]))),  # Add hybrid_score
             "confidence": float(final_probs[pred_idx]),
+            "entities": entities,
             "details": {"dl_probs": dl_probs.tolist(), "lex_score": lex_score},
         }
+
+    def analyze_batch(self, texts):
+        """
+        [최적화] 여러 텍스트를 한 번에 분석
+        """
+        # 1. Lexicon Analysis
+        lex_scores = [self.lex_analyzer.get_score(t) for t in texts]
+        lex_probs = np.array([self._score_to_prob(s) for s in lex_scores])
+
+        # 2. Deep Learning Analysis (Batch)
+        dl_probs = self.dl_analyzer.predict_proba_batch(texts)
+
+        # 3. Weighted Ensemble
+        # dl_probs might be empty if texts is empty
+        if len(dl_probs) == 0:
+            return []
+
+        final_probs = (self.alpha * dl_probs) + ((1 - self.alpha) * lex_probs)
+        pred_idxs = np.argmax(final_probs, axis=1)
+
+        labels_map = ["negative", "neutral", "positive"]
+        final_labels = [labels_map[idx] for idx in pred_idxs]
+        
+        # Hybrid Scores (-1, 0, 1 dot product)
+        hybrid_scores = np.dot(final_probs, np.array([-1, 0, 1]))
+
+        # 4. Entity Extraction (Batch)
+        entities_batch = self.ner_extractor.get_entities_batch(texts)
+
+        results = []
+        for i, text in enumerate(texts):
+            results.append({
+                "text": text,
+                "final_label": final_labels[i],
+                "hybrid_score": float(hybrid_scores[i]),
+                "confidence": float(final_probs[i][pred_idxs[i]]),
+                "entities": entities_batch[i],
+                "details": {"dl_probs": dl_probs[i].tolist(), "lex_score": lex_scores[i]},
+            })
+        
+        return results
 
     def _score_to_prob(self, score):
         """

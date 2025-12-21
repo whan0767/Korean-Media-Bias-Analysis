@@ -2,6 +2,7 @@ from transformers import AutoTokenizer, AutoModelForSequenceClassification
 import torch
 import torch.nn.functional as F
 from tqdm import tqdm
+import numpy as np
 class DeepLearningAnalyzer:
     def __init__(self, model_name="snunlp/KR-FinBert-SC"):
         """
@@ -51,6 +52,33 @@ class DeepLearningAnalyzer:
             scores.extend(batch_scores)
             
         return scores
+
+    def predict_proba_batch(self, texts, batch_size=32):
+        """
+        [최적화] 여러 문장의 확률 분포를 한 번에 반환
+        Return: (N, 3) 형태의 numpy array
+        """
+        all_probs = []
+        
+        for i in range(0, len(texts), batch_size):
+            batch_texts = texts[i : i + batch_size]
+            
+            inputs = self.tokenizer(
+                batch_texts, 
+                return_tensors="pt", 
+                truncation=True, 
+                max_length=512, 
+                padding=True
+            ).to(self.device)
+            
+            with torch.no_grad():
+                outputs = self.model(**inputs)
+            
+            logits = outputs.logits
+            probs = F.softmax(logits, dim=1).cpu().numpy()
+            all_probs.append(probs)
+            
+        return np.concatenate(all_probs, axis=0) if all_probs else np.array([])
     def predict_proba(self, text):
         """
         문장의 감성 확률 분포 반환
